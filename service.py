@@ -60,35 +60,32 @@ async def detect_faces_old(file: UploadFile = File(...)):
 
 
 @app.post("/detect")
-async def detect_faces(file: UploadFile = File(...)):
+def detect_faces(file: UploadFile = File(...)): # 🔥 async entfernt
     """
     Findet Gesichter UND berechnet deren mathematische Embeddings (Vektoren).
     Nutzt RetinaFace für die Suche und Facenet512 für die Wiedererkennung.
     """
     try:
-        img = _to_cv2_image(await file.read())
+        # 🔥 await entfernt, synchrone Lese-Methode genutzt
+        img = _to_cv2_image(file.file.read())
     except Exception as exc:
         raise HTTPException(status_code=400, detail=f"Bild-Lese-Fehler: {exc}")
 
     try:
-        # 🔥 NEU: DeepFace.represent liefert Box + Embedding!
         detections = DeepFace.represent(
             img_path=img,
-            model_name="Facenet512",       # Hochpräzises Erkennungs-Modell (512 Zahlen)
+            model_name="Facenet512",
             detector_backend="retinaface",
             enforce_detection=False,
-            align=True                     # WICHTIG: Richtet das Gesicht gerade aus
+            align=True
         )
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"DeepFace-Fehler: {exc}")
 
     result = []
     for det in detections:
-        #print("--- RAW output ---")
-        #print(det)
-        #print("------------------")
         region = det.get('facial_area')
-        embedding = det.get('embedding') # Das ist unsere Liste aus 512 Zahlen
+        embedding = det.get('embedding')
         confidence = det.get('face_confidence', 0.0)
 
         # Fake-Treffer filtern
@@ -99,7 +96,7 @@ async def detect_faces(file: UploadFile = File(...)):
                 "width": int(region["w"]),
                 "height": int(region["h"]),
                 "confidence": float(confidence),
-                "embedding": embedding  # 🔥 Wir geben den Vektor an Django weiter!
+                "embedding": embedding
             })
 
     return JSONResponse(content={"faces": result})
