@@ -1,38 +1,49 @@
-FROM python:3.13-slim-bullseye
+# ==========================================
+# Stage 1️⃣ Builder
+# ==========================================
+FROM registry.access.redhat.com/hi/python:3.13-builder AS builder
 
-# -----------------------------------------------------------------
-# 1️⃣ System‑Abhängigkeiten (OpenCV‑Headless + GL‑Runtime)
-# -----------------------------------------------------------------
-RUN apt-get update && apt-get install -y --no-install-recommends \
-        libglib2.0-0 \  
-        libgl1 \                           
-        libsm6 \                           
-        libxext6 \                         
-        libxrender1 \                                     
-        && rm -rf /var/lib/apt/lists/*
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1
 
-# -----------------------------------------------------------------
-# 2️⃣ Arbeitsverzeichnis festlegen
-# -----------------------------------------------------------------
+USER root
 WORKDIR /app
 
-# -----------------------------------------------------------------
-# 3️⃣ Python‑Abhängigkeiten (FastAPI + DeepFace)
-# -----------------------------------------------------------------
 COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
 
-# -----------------------------------------------------------------
-# 4️⃣ Service‑Code hineinlegen
-# -----------------------------------------------------------------
-COPY . .
+# Create a virtual environment and install pip dependencies
+# Using a cache mount dramatically speeds up builds involving large ML libraries
+RUN --mount=type=cache,target=/root/.cache/pip \
+    python3 -m venv /opt/venv && \
+    /opt/venv/bin/pip install -r requirements.txt
 
-# -----------------------------------------------------------------
-# 5️⃣ Port freigeben (FastAPI läuft auf 8000)
-# -----------------------------------------------------------------
+# ==========================================
+# Stage 2️⃣ Final (Rootless & Hardened)
+# ==========================================
+FROM registry.access.redhat.com/hi/python:3.13 AS final
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PATH="/opt/venv/bin:$PATH" \
+    # Tell DeepFace where to write model files so it doesn't fail on restricted host directories
+    DEEPFACE_HOME="/app" 
+
+USER root
+WORKDIR /app
+
+# Copy the venv and set ownership to rootless user (1001)
+COPY --from=builder --chown=1001:0 /opt/venv /opt/venv
+
+# Copy your application code and set ownership
+COPY --chown=1001:0 . .
+
+# Ensure the rootless user has a writable directory for downloading ML models
+RUN mkdir -p /app/.deepface && chown -R 1001:0 /app/.deepface
+
 EXPOSE 8000
 
-# -----------------------------------------------------------------
-# 6️⃣ Start‑Befehl
-# -----------------------------------------------------------------
-CMD ["uvicorn", "service:app", "--host", "0.0.0.0", "--port", "8000"]
+# Switch to the non-root user
+USER 1001
+
+# Execute uvicorn explicitly from the venv binary path to bypass missing OS env utilities
+CMD ["/opt/venv/bin/uvicorn", "service:app", "--host", "0.0.0.0", "--port", "8000"]
