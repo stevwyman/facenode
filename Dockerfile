@@ -39,7 +39,7 @@ COPY --from=builder --chown=1001:0 /opt/venv /opt/venv
 COPY --chown=1001:0 . .
 
 # Ensure the rootless user has a writable directory for downloading ML models
-COPY --from=builder --chown=1001:0 /app/.deepface
+COPY --from=builder --chown=1001:0 /app/.deepface /app/.deepface
 
 # Switch to the non-root user
 USER 1001
