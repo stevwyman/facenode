@@ -2,12 +2,11 @@
 # Stage 1️⃣ Builder
 # ==========================================
 FROM registry.access.redhat.com/hi/python:3.13-builder AS builder
+USER root
+WORKDIR /app
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1
-
-USER root
-WORKDIR /app
 
 COPY requirements.txt .
 
@@ -16,6 +15,8 @@ COPY requirements.txt .
 RUN --mount=type=cache,target=/root/.cache/pip \
     python3 -m venv /opt/venv && \
     /opt/venv/bin/pip install -r requirements.txt
+
+RUN mkdir -p /app/.deepface
 
 # ==========================================
 # Stage 2️⃣ Final (Rootless & Hardened)
@@ -38,12 +39,12 @@ COPY --from=builder --chown=1001:0 /opt/venv /opt/venv
 COPY --chown=1001:0 . .
 
 # Ensure the rootless user has a writable directory for downloading ML models
-RUN mkdir -p /app/.deepface && chown -R 1001:0 /app/.deepface
-
-EXPOSE 8000
+COPY --from=builder --chown=1001:0 /app/.deepface
 
 # Switch to the non-root user
 USER 1001
+
+VOLUME /app/.deepface
 
 # Execute uvicorn explicitly from the venv binary path to bypass missing OS env utilities
 CMD ["/opt/venv/bin/uvicorn", "service:app", "--host", "0.0.0.0", "--port", "8000"]
