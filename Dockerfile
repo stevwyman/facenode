@@ -1,7 +1,7 @@
 # ==========================================
 # Stage 1️⃣ Builder
 # ==========================================
-FROM registry.access.redhat.com/hi/python:3.13-builder AS builder
+FROM registry.access.redhat.com/hi/python:3.12-builder AS builder
 USER root
 WORKDIR /app
 
@@ -11,17 +11,18 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 COPY requirements.txt .
 
 # Create a virtual environment and install pip dependencies
-# Using a cache mount dramatically speeds up builds involving large ML libraries
 RUN --mount=type=cache,target=/root/.cache/pip \
     python3 -m venv /opt/venv && \
-    /opt/venv/bin/pip install -r requirements.txt
+    /opt/venv/bin/pip install -r requirements.txt && \
+    /opt/venv/bin/pip uninstall -y opencv-python opencv-contrib-python && \
+    /opt/venv/bin/pip install --force-reinstall opencv-python-headless
 
 RUN mkdir -p /app/.deepface
 
 # ==========================================
 # Stage 2️⃣ Final (Rootless & Hardened)
 # ==========================================
-FROM registry.access.redhat.com/hi/python:3.13 AS final
+FROM registry.access.redhat.com/hi/python:3.12 AS final
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \

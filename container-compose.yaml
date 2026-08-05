@@ -7,10 +7,8 @@ services:
   # 1️⃣ DeepFace‑Service (lokales Image)
   # -------------------------------------------------
   deepface:
-    image: localhost/deepface:latest   # optional – Tag, den du später wiederverwenden kannst
+    image: localhost/facenode:latest   # optional – Tag, den du später wiederverwenden kannst
     container_name: deepface
-    env_file:
-      - .env
     ports:
       - "8001:8000"                     # Expose den internen Port 8000 nach außen (für lokalen Test)
     restart: unless-stopped
