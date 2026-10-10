@@ -28,11 +28,11 @@ services:
 volumes:
   models:
     name: models_data
-````
+```
 
 ```sh
 podman run --rm -u root -v models_data:/app/.deepface docker.io/library/alpine:latest chown -R 1001:0 /app/.deepface
-````
+```
 
 ## Testing
 
