@@ -6,18 +6,27 @@ services:
   # -------------------------------------------------
   # 1️⃣ DeepFace‑Service (lokales Image)
   # -------------------------------------------------
-  deepface:
+  facenode:
     image: localhost/facenode:latest   # optional – Tag, den du später wiederverwenden kannst
-    container_name: deepface
-    ports:
-      - "8001:8000"                     # Expose den internen Port 8000 nach außen (für lokalen Test)
+    container_name: facenode
     restart: unless-stopped
+    networks:
+      - backend_net
     volumes:
-      - models:/root/.deepface
+      - models:/app/.deepface
+    environment:
+      FACE_RECOGNITION_API_KEY: ${FACE_RECOGNITION_API_KEY:?set FACE_RECOGNITION_API_KEY in the deployment environment}
+    mem_limit: 4g
+    pids_limit: 256
 
 volumes:
   models:
     name: models_data
+
+networks:
+  backend_net:
+    external: true
+    name: genview_network
 
   # -------------------------------------------------
   # 2️⃣ (Optional) deine eigentliche Django‑App

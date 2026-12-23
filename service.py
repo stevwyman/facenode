@@ -1,12 +1,20 @@
 # service.py  (angepasst, nutzt DeepFace.extract_faces)
 
-from fastapi import FastAPI, File, UploadFile, HTTPException
+import os
+import threading
+from hmac import compare_digest
+
+from fastapi import FastAPI, File, Header, UploadFile, HTTPException
 from fastapi.responses import JSONResponse
 import numpy as np, cv2
 from deepface import DeepFace
-import io
 
 app = FastAPI(title="DeepFace‑Detection‑Service")
+API_KEY = os.getenv("FACE_RECOGNITION_API_KEY", "").strip()
+MAX_UPLOAD_BYTES = int(os.getenv("FACE_MAX_UPLOAD_BYTES", str(20 * 1024 * 1024)))
+MAX_IMAGE_PIXELS = int(os.getenv("FACE_MAX_IMAGE_PIXELS", "40000000"))
+MAX_IMAGE_EDGE = int(os.getenv("FACE_MAX_IMAGE_EDGE", "10000"))
+_inference_lock = threading.BoundedSemaphore(1)
 
 def _to_cv2_image(file_bytes: bytes) -> np.ndarray:
     """Konvertiert Bytes → OpenCV‑Bild (BGR)."""
@@ -14,63 +22,45 @@ def _to_cv2_image(file_bytes: bytes) -> np.ndarray:
     img = cv2.imdecode(np_arr, cv2.IMREAD_COLOR)
     if img is None:
         raise ValueError("Bild konnte nicht dekodiert werden.")
+    height, width = img.shape[:2]
+    if width > MAX_IMAGE_EDGE or height > MAX_IMAGE_EDGE or width * height > MAX_IMAGE_PIXELS:
+        raise ValueError("Bildabmessungen überschreiten das erlaubte Limit.")
     return img
 
 
-async def detect_faces_old(file: UploadFile = File(...)):
-    """
-    Verwendet DeepFace.extract_faces (RetinaFace‑Backend) und gibt
-    Bounding‑Boxes in Form von x, y, width, height zurück.
-    """
-    try:
-        img = _to_cv2_image(await file.read())
-    except Exception as exc:
-        raise HTTPException(status_code=400, detail=f"Bild‑Lese‑Fehler: {exc}")
+def _require_api_key(x_api_key: str | None) -> None:
+    if not API_KEY:
+        raise HTTPException(status_code=503, detail="Dienst ist nicht sicher konfiguriert.")
+    if not compare_digest((x_api_key or "").strip(), API_KEY):
+        raise HTTPException(status_code=401, detail="Nicht autorisiert.")
 
-    try:
-        detections = DeepFace.extract_faces(
-            img_path=img,
-            detector_backend="retinaface",
-            enforce_detection=False,
-            align=False
-        )
-    except Exception as exc:
-        raise HTTPException(status_code=500, detail=f"DeepFace‑Fehler: {exc}")
 
-    result = []
-    for det in detections:
-        # 🔥 HIER IST DER FIX: Der Key heißt 'facial_area'
-        region = det.get('facial_area')
-        
-        # DeepFace liefert mittlerweile bei fast allen Backends (auch RetinaFace) eine Confidence mit!
-        confidence = det.get('confidence', 0.0)
-
-        # Wir prüfen, ob eine Region da ist UND filtern die "Fake"-Gesichter heraus,
-        # die DeepFace bei enforce_detection=False mit confidence=0 anlegt.
-        if region and confidence > 0:
-            result.append({
-                "x": int(region["x"]),
-                "y": int(region["y"]),
-                "width": int(region["w"]),
-                "height": int(region["h"]),
-                "confidence": float(confidence)
-            })
-
-    return JSONResponse(content={"faces": result})
+def _read_upload(file: UploadFile) -> bytes:
+    contents = file.file.read(MAX_UPLOAD_BYTES + 1)
+    if len(contents) > MAX_UPLOAD_BYTES:
+        raise HTTPException(status_code=413, detail="Datei ist zu groß.")
+    return contents
 
 
 @app.post("/detect")
-def detect_faces(file: UploadFile = File(...)): # 🔥 async entfernt
+def detect_faces(
+    file: UploadFile = File(...),
+    x_api_key: str | None = Header(default=None, alias="X-API-Key"),
+):
     """
     Findet Gesichter UND berechnet deren mathematische Embeddings (Vektoren).
     Nutzt RetinaFace für die Suche und Facenet512 für die Wiedererkennung.
     """
     try:
-        # 🔥 await entfernt, synchrone Lese-Methode genutzt
-        img = _to_cv2_image(file.file.read())
-    except Exception as exc:
-        raise HTTPException(status_code=400, detail=f"Bild-Lese-Fehler: {exc}")
+        _require_api_key(x_api_key)
+        img = _to_cv2_image(_read_upload(file))
+    except HTTPException:
+        raise
+    except Exception:
+        raise HTTPException(status_code=400, detail="Ungültiges Bild.")
 
+    if not _inference_lock.acquire(blocking=False):
+        raise HTTPException(status_code=429, detail="Dienst ist ausgelastet. Bitte erneut versuchen.")
     try:
         detections = DeepFace.represent(
             img_path=img,
@@ -79,8 +69,10 @@ def detect_faces(file: UploadFile = File(...)): # 🔥 async entfernt
             enforce_detection=False,
             align=True
         )
-    except Exception as exc:
-        raise HTTPException(status_code=500, detail=f"DeepFace-Fehler: {exc}")
+    except Exception:
+        raise HTTPException(status_code=500, detail="Gesichtserkennung fehlgeschlagen.")
+    finally:
+        _inference_lock.release()
 
     result = []
     for det in detections:

@@ -10,17 +10,19 @@ your own pod.
 
 ## Config
 
+Copy `.env.example` to `.env`, generate a unique
+`FACE_RECOGNITION_API_KEY`, and use the same value in RootNode. Keep the
+service on the private `genview_network`; do not publish its port.
+
 rootless:
 
 ```yaml
 services:
-  deepface:
-    image: localhost/deepface:latest
-    container_name: deepface
+  facenode:
+    image: localhost/facenode:latest
+    container_name: facenode
     env_file:
       - .env
-    ports:
-      - "8001:8000"
     restart: unless-stopped
     volumes:
       - models:/app/.deepface
@@ -36,9 +38,10 @@ podman run --rm -u root -v models_data:/app/.deepface docker.io/library/alpine:l
 
 ## Testing
 
-You can access the service once deployed with a simple curl command sending
-a picture.
+The production compose configuration has no host port. For a deliberate local
+test, use a temporary Compose override to publish a port and include the API
+key header.
 
 ```sh
-curl -X POST -F "file=@IMG_3256.JPG" http://localhost:8001/detect
+curl -H "X-API-Key: $FACE_RECOGNITION_API_KEY" -X POST -F "file=@IMG_3256.JPG" http://localhost:8001/detect
 ```
